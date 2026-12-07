@@ -1465,7 +1465,7 @@ static int __init servo_init(void)
 	ret = platform_driver_register(&servo_pdrv);
 	if (ret) {
 		pr_err("platform driver 등록 실패 (%d)\n", ret);
-		return ret;
+		goto err_led;
 	}
 
 	// (0-b) 방법 pinmux 에서 쓸 GPIO 레지스터를 매핑해 둔다. 주소는 DT 에서
@@ -1575,6 +1575,11 @@ err_channel:
 	while (--i >= 0)
 		servo_channel_teardown(&servo_ch[i]);
 	platform_driver_unregister(&servo_pdrv);
+err_led:
+	// 맨 먼저 등록한 것이므로 맨 마지막에 해제한다. 빠뜨리면 실패한 적재 뒤에도
+	// 트리거가 남아 사라진 모듈의 이름 문자열을 가리키고, 다음 적재는 -EEXIST 로 실패한다.
+	led_trigger_unregister_simple(run_led_trig);
+	led_trigger_unregister_simple(estop_led_trig);
 	return ret;
 }
 
