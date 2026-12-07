@@ -69,8 +69,11 @@
 #define SERVO_DEV_NAME    "servo0"	/* /dev/servo0 */
 #define SERVO_WRITE_MAX   31		/* 한 번에 받아들이는 최대 글자 수 */
 
-// gpiochip0 의 base 가 0 이라 BCM 번호를 그대로 쓸 수 있다.
-// base 가 512 인 시스템이라면 여기에 512 를 더해야 한다.
+// 아래 번호는 BCM 핀 번호다. GPFSEL 레지스터 계산(servo_pin_*)에 그대로 쓴다.
+// 커널 6.6 부터 gpiochip(pinctrl-bcm2711)의 base 가 512 라서, gpiolib 함수에
+// 넘길 때만 SERVO_GPIO() 로 base 를 더한다. 1-B 에서 DT(*-gpios)로 받으면 없어질 코드.
+#define SERVO_GPIO_BASE   512
+#define SERVO_GPIO(bcm)   (SERVO_GPIO_BASE + (bcm))
 #define SERVO_PAN_GPIO    12
 #define SERVO_TILT_GPIO   13
 #define SERVO_BUTTON_GPIO 17		/* 비상정지 버튼. 내부 풀업, 누르면 LOW */
@@ -842,13 +845,13 @@ static int servo_button_setup(void)
 	button_settle.function = servo_button_settle_fn;
 	button_armed = true;
 
-	ret = gpio_request_one(SERVO_BUTTON_GPIO, GPIOF_IN, "servo-button");
+	ret = gpio_request_one(SERVO_GPIO(SERVO_BUTTON_GPIO), GPIOF_IN, "servo-button");
 	if (ret) {
 		pr_err("GPIO%d 요청 실패 (%d)\n", SERVO_BUTTON_GPIO, ret);
 		return ret;
 	}
 
-	button_desc = gpio_to_desc(SERVO_BUTTON_GPIO);
+	button_desc = gpio_to_desc(SERVO_GPIO(SERVO_BUTTON_GPIO));
 	if (!button_desc) {
 		pr_err("GPIO%d 손잡이를 얻지 못했습니다\n", SERVO_BUTTON_GPIO);
 		ret = -ENODEV;
@@ -893,7 +896,7 @@ static int servo_button_setup(void)
 err_free:
 	button_irq = -1;
 	button_desc = NULL;
-	gpio_free(SERVO_BUTTON_GPIO);
+	gpio_free(SERVO_GPIO(SERVO_BUTTON_GPIO));
 	return ret;
 }
 
@@ -906,7 +909,7 @@ static void servo_button_teardown(void)
 	// IRQ 를 뗀 뒤에 세운다 — 반대로 하면 핸들러가 타이머를 다시 걸 수 있다.
 	hrtimer_cancel(&button_settle);
 	if (button_desc) {
-		gpio_free(SERVO_BUTTON_GPIO);
+		gpio_free(SERVO_GPIO(SERVO_BUTTON_GPIO));
 		button_desc = NULL;
 	}
 }
@@ -1300,7 +1303,7 @@ static int servo_channel_setup(struct servo_channel *ch)
 		return 0;
 	}
 
-	ret = gpio_request_one(ch->gpio, GPIOF_OUT_INIT_LOW, ch->label);
+	ret = gpio_request_one(SERVO_GPIO(ch->gpio), GPIOF_OUT_INIT_LOW, ch->label);
 	if (ret) {
 		// -EBUSY(-16) 면 다른 드라이버가 이미 쓰고 있다는 뜻이다.
 		pr_err("GPIO%u 요청 실패 (%d)\n", ch->gpio, ret);
@@ -1308,10 +1311,10 @@ static int servo_channel_setup(struct servo_channel *ch)
 	}
 
 	// 번호 대신 들고 다닐 손잡이를 받아 둔다.
-	ch->desc = gpio_to_desc(ch->gpio);
+	ch->desc = gpio_to_desc(SERVO_GPIO(ch->gpio));
 	if (!ch->desc) {
 		pr_err("GPIO%u 손잡이를 얻지 못했습니다\n", ch->gpio);
-		gpio_free(ch->gpio);
+		gpio_free(SERVO_GPIO(ch->gpio));
 		return -ENODEV;
 	}
 
@@ -1341,7 +1344,7 @@ static void servo_channel_teardown(struct servo_channel *ch)
 
 	hrtimer_cancel(&ch->timer);
 	gpiod_set_value(ch->desc, 0);	/* 나가기 전에 LOW 로 내려 둔다 */
-	gpio_free(ch->gpio);
+	gpio_free(SERVO_GPIO(ch->gpio));
 	ch->desc = NULL;
 }
 
@@ -1393,7 +1396,7 @@ static int servo_probe(struct platform_device *pdev)
 		// 순서가 어떻든 같은 상태로 끝나게 하려는 것이다.
 		if (ch->desc) {
 			hrtimer_cancel(&ch->timer);	/* 아직 안 돌지만 확실히 */
-			gpio_free(ch->gpio);
+			gpio_free(SERVO_GPIO(ch->gpio));
 			ch->desc = NULL;
 			servo_pin_attach(ch->gpio);	/* 핀을 PWM 회로로 되돌린다 */
 			dev_info(&pdev->dev, "%s: 늦게 받은 PWM — GPIO 를 반납하고 전환\n",
