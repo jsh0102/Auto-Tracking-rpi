@@ -18,6 +18,11 @@ all:
 clean:
 	$(MAKE) -C $(KDIR) M=$(CURDIR) clean
 
+# Yocto(inherit module) 가 do_install 에서 부른다.
+# 설치 위치(MODLIB)는 bitbake 가 make 인자로 넘겨준다.
+modules_install:
+	$(MAKE) -C $(KDIR) M=$(CURDIR) modules_install
+
 # 편의 타겟. 적재 결과는 dmesg 에 찍힌다.
 load: all
 	sudo insmod $(MODULE).ko
@@ -32,4 +37,4 @@ reload: unload load
 info: all
 	modinfo $(MODULE).ko
 
-.PHONY: all clean load unload reload info
+.PHONY: all clean modules_install load unload reload info

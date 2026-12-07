@@ -12,7 +12,7 @@
 //
 // 비상정지 — GPIO17 버튼 인터럽트를 커널이 받아 유저스페이스를 거치지 않고
 // 서보를 멈춘다. 정지 중에는 /dev/servo0 의 모든 명령을 -EBUSY 로 거부한다.
-// 하드웨어 PWM 은 pwm_apply_state() 가 잠들 수 있어 하드 IRQ 에서 끌 수 없으므로
+// 하드웨어 PWM 은 pwm_apply_might_sleep() 가 잠들 수 있어 하드 IRQ 에서 끌 수 없으므로
 // 하반부(threaded IRQ)에서 끄거나(thread, 기본), 상반부에서 핀을 PWM 회로에서
 // 떼어낸다(pinmux). 상태는 LED 트리거로 발행한다.
 //
@@ -179,7 +179,7 @@ static ktime_t estop_req_ts;
 /* 하드웨어 PWM 을 쓸 때 어떻게 멈출 것인가. sysfs 로 고를 수 있게 둔 이유는
  * 둘을 같은 조건에서 번갈아 재기 위해서다.
  *
- *   thread  하반부에서 pwm_apply_state() 로 PWM 을 끈다
+ *   thread  하반부에서 pwm_apply_might_sleep() 로 PWM 을 끈다
  *           정식 API. pinctrl 장부와 어긋나지 않는다. 스레드를 깨우는 지연이 붙는다
  *   pinmux  상반부에서 GPFSEL 레지스터를 직접 써 핀을 PWM 에서 떼어낸다
  *           잠들지 않아 즉시. 대신 커널 몰래 핀 기능을 바꾸는 것이라
@@ -486,7 +486,7 @@ static void servo_set_pulse(struct servo_channel *ch, unsigned int pulse_us)
 
 	// 하드웨어 PWM 을 받았으면 duty 만 갈아끼운다. 파형은 칩이 유지하므로
 	// CPU 가 관여하지 않고, 부하가 걸려도 펄스폭이 흔들리지 않는다.
-	// pwm_apply_state 는 잠들 수 있지만 여기는 write() 문맥이라 괜찮다.
+	// pwm_apply_might_sleep 는 잠들 수 있지만 여기는 write() 문맥이라 괜찮다.
 	if (ch->pwm) {
 		struct pwm_state state;
 		int ret;
@@ -497,7 +497,7 @@ static void servo_set_pulse(struct servo_channel *ch, unsigned int pulse_us)
 		state.duty_cycle = (u64)pulse_us * NSEC_PER_USEC;
 		state.enabled = pulse_us > 0;
 
-		ret = pwm_apply_state(ch->pwm, &state);
+		ret = pwm_apply_might_sleep(ch->pwm, &state);
 		if (ret) {
 			pr_warn("%s: PWM 적용 실패 (%d)\n", ch->name, ret);
 			return;
@@ -665,7 +665,7 @@ static enum hrtimer_restart servo_button_settle_fn(struct hrtimer *timer)
 // 비상정지를 걸거나 푼다(토글). 버튼 인터럽트에서 불린다.
 //   t0    지연 측정의 기준 시각. 상반부가 찍은 값을 그대로 넘겨받는다.
 //   slow  잠들 수 있는 자리인가. 하반부(스레드)에서만 true 다.
-//         true 일 때만 pwm_apply_state 를 부를 수 있다.
+//         true 일 때만 pwm_apply_might_sleep 를 부를 수 있다.
 //
 // hrtimer 경로에서는 hrtimer_cancel() 을 부를 수 없다 — 다른 CPU 에서 도는
 // 콜백이 끝나길 기다리느라 잠들 수 있기 때문이다. 대신 두 가지를 한다:
@@ -707,7 +707,7 @@ static void servo_estop_toggle(ktime_t t0, bool slow)
 					pwm_init_state(ch->pwm, &st);
 					st.duty_cycle = 0;
 					st.enabled = false;
-					pwm_apply_state(ch->pwm, &st);
+					pwm_apply_might_sleep(ch->pwm, &st);
 				} else {
 					// 방법 pinmux — 회로는 계속 돌고 출구만 막는다.
 					servo_pin_detach(ch->gpio);
@@ -804,7 +804,7 @@ static irqreturn_t servo_button_isr(int irq, void *dev_id)
 
 		if (READ_ONCE(estop_mode) == ESTOP_MODE_KERNEL) {
 			// 하드웨어 PWM 채널이 있으면 여기서는 못 끈다.
-			// pwm_apply_state 가 잠들 수 있기 때문이다 — 하반부로 넘긴다.
+			// pwm_apply_might_sleep 가 잠들 수 있기 때문이다 — 하반부로 넘긴다.
 			if (servo_estop_needs_thread() &&
 			    READ_ONCE(estop_method) == ESTOP_METHOD_THREAD) {
 				estop_req_ts = now;
@@ -1155,7 +1155,7 @@ static ssize_t estop_show(struct device *dev, struct device_attribute *attr,
 	return scnprintf(buf, PAGE_SIZE,
 			 "mode %s  method %s  path %s  engaged %d  stops %llu  avg %llu.%01lluus  max %llu.%01lluus\n"
 			 "버튼 인터럽트를 받은 시각부터 실제로 펄스가 끊길 때까지다.\n"
-			 "method thread = 하반부에서 pwm_apply_state 로 PWM 을 끈다 (정식)\n"
+			 "method thread = 하반부에서 pwm_apply_might_sleep 로 PWM 을 끈다 (정식)\n"
 			 "method pinmux = 상반부에서 GPFSEL 을 직접 써 핀을 PWM 에서 뗀다 (우회)\n",
 			 mode == ESTOP_MODE_KERNEL ? "kernel" : "user",
 			 READ_ONCE(estop_method) == ESTOP_METHOD_PINMUX ? "pinmux" : "thread",
@@ -1428,7 +1428,7 @@ static int servo_remove(struct platform_device *pdev)
 		pwm_init_state(ch->pwm, &state);
 		state.duty_cycle = 0;
 		state.enabled = false;
-		pwm_apply_state(ch->pwm, &state);
+		pwm_apply_might_sleep(ch->pwm, &state);
 
 		ch->pwm = NULL;		/* 해제된 포인터를 남기지 않는다 */
 	}
@@ -1510,7 +1510,7 @@ static int __init servo_init(void)
 	}
 
 	// (5) 번호에 이름을 붙이기 위한 분류를 만든다 -> /sys/class/servo
-	servo_class = class_create(THIS_MODULE, SERVO_CLASS_NAME);
+	servo_class = class_create(SERVO_CLASS_NAME);
 	if (IS_ERR(servo_class)) {
 		ret = PTR_ERR(servo_class);
 		pr_err("class 생성 실패 (%d)\n", ret);
